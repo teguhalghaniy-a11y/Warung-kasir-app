@@ -97,8 +97,12 @@ const RiwayatModule = {
           '<span>Laba Terealisasi: ' + Utils.formatRupiah(t.realizedProfit) + '</span>' +
           '</div>' +
           (t.note ? '<div style="font-size:11px; color:#94a3b8; margin-top:4px;">Catatan: ' + this.esc(t.note) + '</div>' : '') +
-          '<div style="margin-top:10px; padding-top:8px; border-top:1px dashed #334155; display:flex; justify-content:flex-end;">' +
-          '<button type="button" class="btn btn-secondary btn-sm" style="color:#f87171; border-color:#7f1d1d;" data-void-trx="' + t.id + '">🗑️ Batalkan / Retur Nota</button>' +
+          '<div style="margin-top:10px; padding-top:8px; border-top:1px dashed #334155; display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
+          '<div style="display:flex; gap:6px;">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-print-trx="' + t.id + '">🖨️ Print Bluetooth</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-share-trx="' + t.id + '">📋 Salin</button>' +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="color:#f87171; border-color:#7f1d1d;" data-void-trx="' + t.id + '">🗑️ Retur</button>' +
           '</div></div>';
       }
 
@@ -212,6 +216,26 @@ const RiwayatModule = {
         const id = btn.getAttribute("data-toggle-trx");
         this.expandedTrxId = this.expandedTrxId === id ? null : id;
         this.refreshResultsOnly();
+      });
+    });
+
+    document.querySelectorAll("[data-print-trx]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const trxId = btn.getAttribute("data-print-trx");
+        const trx = await WarungDB.get("transactions", trxId);
+        if (trx && typeof ReceiptPrinter !== "undefined") {
+          await ReceiptPrinter.printBluetoothRawBT(trx);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-share-trx]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const trxId = btn.getAttribute("data-share-trx");
+        const trx = await WarungDB.get("transactions", trxId);
+        if (trx && typeof ReceiptPrinter !== "undefined") {
+          await ReceiptPrinter.shareOrCopyReceipt(trx);
+        }
       });
     });
 

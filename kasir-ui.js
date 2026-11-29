@@ -1,5 +1,184 @@
+const ReceiptPrinter = {
+  WIDTH: 32, // Lebar standar kertas thermal 58mm (32 karakter)
+
+  repeat(char, count) {
+    return count > 0 ? char.repeat(count) : "";
+  },
+
+  padRight(str, len) {
+    const s = String(str || "");
+    if (s.length >= len) return s.slice(0, len);
+    return s + " ".repeat(len - s.length);
+  },
+
+  padLeft(str, len) {
+    const s = String(str || "");
+    if (s.length >= len) return s.slice(0, len);
+    return " ".repeat(len - s.length) + s;
+  },
+
+  center(str, len = 32) {
+    const s = String(str || "").trim();
+    if (s.length >= len) return s.slice(0, len);
+    const left = Math.floor((len - s.length) / 2);
+    return " ".repeat(left) + s;
+  },
+
+  formatRow(leftText, rightText) {
+    const right = String(rightText || "");
+    const maxLeft = Math.max(4, this.WIDTH - right.length - 1);
+    let left = String(leftText || "");
+    if (left.length > maxLeft) left = left.slice(0, maxLeft);
+    const spaces = Math.max(1, this.WIDTH - left.length - right.length);
+    return left + " ".repeat(spaces) + right;
+  },
+
+  formatNum(n) {
+    return Math.round(Number(n) || 0).toLocaleString("id-ID");
+  },
+
+  async getStoreInfo() {
+    try {
+      const cfg = await WarungDB.get("settings", "store_config");
+      return {
+        name: (cfg && cfg.storeName ? cfg.storeName : "FUZAMART").toUpperCase(),
+        address: cfg && cfg.storeAddress ? cfg.storeAddress : "",
+        phone: cfg && cfg.storePhone ? cfg.storePhone : "",
+        footer: cfg && cfg.receiptFooter ? cfg.receiptFooter : "Terima kasih sudah berbelanja!"
+      };
+    } catch (e) {
+      return {
+        name: "FUZAMART",
+        address: "",
+        phone: "",
+        footer: "Terima kasih sudah berbelanja!"
+      };
+    }
+  },
+
+  async buildPlainText(trx) {
+    const store = await this.getStoreInfo();
+    const lines = [];
+    const sepDash = this.repeat("-", this.WIDTH);
+    const sepEq = this.repeat("=", this.WIDTH);
+
+    lines.push(this.center(store.name));
+    if (store.address) lines.push(this.center(store.address));
+    if (store.phone) lines.push(this.center("Telp: " + store.phone));
+    lines.push(sepEq);
+
+    lines.push("No  : " + (trx.invoiceNo || "-"));
+    lines.push("Tgl : " + (trx.date || "") + " " + (trx.time || ""));
+    if (trx.customerName && trx.customerName !== "Pelanggan Umum") {
+      lines.push("Plg : " + trx.customerName);
+    }
+    lines.push(sepDash);
+
+    (trx.items || []).forEach((it) => {
+      const unitLabel = it.saleMode === "ECERAN" ? "ecer" : "bks";
+      lines.push(String(it.name || ""));
+      const leftDetail = " " + it.qty + " " + unitLabel + " x " + this.formatNum(it.unitPrice);
+      const rightSub = this.formatNum(it.lineNet);
+      lines.push(this.formatRow(leftDetail, rightSub));
+      if (it.discountStr) {
+        lines.push("  (Disc " + it.discountStr + "%)");
+      }
+    });
+
+    lines.push(sepDash);
+    if (Number(trx.itemDiscountTotal) > 0 || Number(trx.globalDiscountAmount) > 0) {
+      lines.push(this.formatRow("Subtotal", this.formatNum(trx.grossSubtotal)));
+    }
+    if (Number(trx.itemDiscountTotal) > 0) {
+      lines.push(this.formatRow("Disc Item", "-" + this.formatNum(trx.itemDiscountTotal)));
+    }
+    if (Number(trx.globalDiscountAmount) > 0) {
+      lines.push(this.formatRow("Disc Nota", "-" + this.formatNum(trx.globalDiscountAmount)));
+    }
+
+    lines.push(this.formatRow("TOTAL", "Rp" + this.formatNum(trx.totalAmount)));
+    lines.push(sepDash);
+
+    if (trx.paymentMethod === "TUNAI") {
+      lines.push(this.formatRow("Bayar (Tunai)", this.formatNum(trx.cashReceived)));
+      lines.push(this.formatRow("Kembali", this.formatNum(trx.changeAmount)));
+    } else if (trx.paymentMethod === "NON_TUNAI") {
+      lines.push(this.formatRow("Metode", trx.nonCashChannel || "Non-Tunai"));
+      lines.push(this.formatRow("Status", "LUNAS"));
+    } else {
+      lines.push(this.formatRow("Metode", "HUTANG"));
+      lines.push(this.formatRow("Sisa Hutang", this.formatNum(trx.remainingDebt)));
+    }
+
+    lines.push(sepEq);
+    lines.push(this.center(store.footer));
+    lines.push("");
+    lines.push("");
+    lines.push("");
+
+    return lines.join("\n");
+  },
+
+  encodeEscPosBase64(plainText) {
+    // ESC @ (Reset printer) + teks struk + LF 3x
+    const escInit = "\x1B\x40";
+    const payload = escInit + plainText + "\n\n";
+    const bytes = new Uint8Array(payload.length);
+    for (let i = 0; i < payload.length; i++) {
+      bytes[i] = payload.charCodeAt(i) & 0xff;
+    }
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  },
+
+  async printBluetoothRawBT(trx) {
+    if (!trx) return;
+    const text = await this.buildPlainText(trx);
+    const b64 = this.encodeEscPosBase64(text);
+
+    // Simpan cadangan ke clipboard agar bisa langsung tempel jika RawBT belum dipasang
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+
+    // Skema intent resmi RawBT (Android Bluetooth Thermal Printer Bridge)
+    const rawbtUrl = "rawbt:base64," + b64;
+    window.location.href = rawbtUrl;
+    Utils.showToast("Mengirim struk ke printer Bluetooth (RawBT)...");
+  },
+
+  async shareOrCopyReceipt(trx) {
+    if (!trx) return;
+    const text = await this.buildPlainText(trx);
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Struk " + (trx.invoiceNo || ""),
+          text: text
+        });
+        return;
+      } catch (e) {}
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        Utils.showToast("Teks struk disalin ke clipboard!");
+        return;
+      } catch (e) {}
+    }
+
+    alert(text);
+  }
+};
+
 const KasirModule = {
   activeSubTab: "katalog", // "katalog" atau "keranjang"
+  scanSaleMode: "BUNGKUS", // "BUNGKUS" atau "ECERAN" saat scan/input barcode
   searchQuery: "",
   cart: [],
   globalDiscountStr: "",
@@ -110,7 +289,6 @@ const KasirModule = {
       const selectedDays = Array.isArray(cfg.weekendDays) ? cfg.weekendDays : [];
       html +=
         '<div style="margin-top:10px; padding-top:10px; border-top:1px dashed #cbd5e1; display:flex; flex-direction:column; gap:12px;">' +
-        // BAGIAN 1: DISKON BERULANG WEEKEND
         '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">' +
         '<strong style="font-size:13px; color:#0f172a;">1. Diskon Berulang Akhir Pekan</strong>' +
@@ -131,7 +309,6 @@ const KasirModule = {
         '<input type="number" id="promo-wk-min" class="form-control" min="0" placeholder="0 = semua" value="' + (Number(cfg.weekendMinSpend) || 0) + '" /></div>' +
         '</div></div>' +
 
-        // BAGIAN 2: DISKON BELANJA GROSIR
         '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">' +
         '<strong style="font-size:13px; color:#0f172a;">2. Diskon Belanja Grosir (Bungkus)</strong>' +
@@ -296,8 +473,17 @@ const KasirModule = {
       html +=
         '<div class="card">' +
         '<div class="card-header"><div><h2 class="card-title">Pilih Barang Terjual</h2>' +
-        '<p class="card-subtitle">Ketuk tombol besar untuk menambah ke keranjang</p></div>' +
+        '<p class="card-subtitle">Ketuk tombol besar atau scan barcode</p></div>' +
         '<button type="button" id="btn-toggle-scanner" class="btn btn-secondary btn-sm">📷 Scan</button></div>' +
+
+        // SAKELAR MODE SCAN BARCODE (BUNGKUS VS ECERAN)
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:7px 10px; margin-bottom:10px;">' +
+        '<span style="font-size:12px; font-weight:700; color:#475569;">Mode Scan Barcode:</span>' +
+        '<div style="display:flex; gap:6px;">' +
+        '<button type="button" data-scan-mode="BUNGKUS" class="chip-btn ' + (this.scanSaleMode === "BUNGKUS" ? "active" : "") + '">📦 Bungkus</button>' +
+        '<button type="button" data-scan-mode="ECERAN" class="chip-btn ' + (this.scanSaleMode === "ECERAN" ? "active" : "") + '">🔸 Eceran</button>' +
+        '</div></div>' +
+
         '<div id="barcode-scanner-box" class="hidden" style="margin-bottom:10px; background:#0f172a; border-radius:10px; padding:10px;">' +
         '<video id="barcode-video" autoplay playsinline style="width:100%; max-height:200px; border-radius:8px; object-fit:cover; background:#000;"></video>' +
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">' +
@@ -325,7 +511,7 @@ const KasirModule = {
       html +=
         '<div class="card">' +
         '<div class="card-header"><div><h3 class="card-title">Keranjang Belanja (' + this.cart.length + ' jenis)</h3>' +
-        '<p class="card-subtitle">Atur jumlah atau diskon bertingkat tiap barang</p></div>' +
+        '<p class="card-subtitle">Atur satuan (bungkus/ecer), jumlah, atau diskon</p></div>' +
         '<div style="display:flex; gap:6px;">' +
         '<button type="button" data-kasir-tab="katalog" class="btn btn-secondary btn-sm">+ Tambah Lagi</button>' +
         (this.cart.length > 0 ? '<button type="button" id="btn-clear-cart" class="btn btn-secondary btn-sm" style="color:#dc2626;">Hapus Semua</button>' : '') +
@@ -341,13 +527,27 @@ const KasirModule = {
       } else {
         html += '<div style="display:flex; flex-direction:column; gap:10px;">';
         totals.items.forEach((item, idx) => {
+          const canRetail = Number(item.packSize) > 1;
+          const unitSwitchHtml = canRetail
+            ? '<div style="display:inline-flex; gap:4px; margin-top:6px; background:#e2e8f0; padding:3px; border-radius:8px;">' +
+              '<button type="button" data-switch-mode="' + idx + '" data-target-mode="BUNGKUS" style="border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; ' +
+              (item.saleMode === "BUNGKUS" ? 'background:#16a34a; color:#ffffff;' : 'background:transparent; color:#475569;') +
+              '">📦 Bungkus</button>' +
+              '<button type="button" data-switch-mode="' + idx + '" data-target-mode="ECERAN" style="border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; ' +
+              (item.saleMode === "ECERAN" ? 'background:#ea580c; color:#ffffff;' : 'background:transparent; color:#475569;') +
+              '">🔸 Eceran</button>' +
+              '</div>'
+            : '<span class="tag-badge safe" style="margin-left:4px;">SATUAN</span>';
+
           html +=
             '<div style="padding:12px; background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:12px;">' +
             '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">' +
-            '<div><strong style="font-size:15px; color:#0f172a;">' + this.esc(item.name) + '</strong> ' +
-            '<span class="tag-badge ' + (item.saleMode === "ECERAN" ? "warning" : "safe") + '">' + item.saleMode + '</span>' +
+            '<div><strong style="font-size:15px; color:#0f172a;">' + this.esc(item.name) + '</strong>' +
             (item.isWholesaleApplied ? ' <span class="tag-badge safe">Grosir</span>' : '') +
-            '<div style="font-size:12.5px; color:#475569; margin-top:2px;">Harga satuan: ' + Utils.formatRupiah(item.unitPrice) + '</div></div>' +
+            '<div>' + unitSwitchHtml + '</div>' +
+            '<div style="font-size:12.5px; color:#475569; margin-top:4px;">Harga satuan: <strong>' + Utils.formatRupiah(item.unitPrice) + '</strong>' +
+            (canRetail ? ' <small>(Isi ' + item.packSize + ')</small>' : '') +
+            '</div></div>' +
             '<button type="button" data-remove-cart="' + idx + '" class="btn btn-secondary btn-sm" style="color:#dc2626; min-height:38px; padding:4px 10px;">✕</button>' +
             '</div>' +
             '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap;">' +
@@ -476,7 +676,7 @@ const KasirModule = {
       '<div class="card" style="border:2px solid #16a34a; background:#f0fdf4;">' +
       '<div class="card-header"><div><h3 class="card-title" style="color:#15803d;">✓ Transaksi Berhasil!</h3>' +
       '<p class="card-subtitle">' + trx.invoiceNo + ' • ' + trx.date + ' ' + trx.time + '</p></div>' +
-      '<button type="button" id="btn-close-receipt" class="btn btn-secondary btn-sm">Tutup Struk</button></div>' +
+      '<button type="button" id="btn-close-receipt" class="btn btn-secondary btn-sm">Tutup</button></div>' +
       '<div style="background:#ffffff; padding:12px; border-radius:10px; border:1px dashed #86efac;">' +
       itemsHtml +
       '<div style="border-top:1px dashed #cbd5e1; margin-top:8px; padding-top:8px; font-size:14px;">' +
@@ -488,8 +688,73 @@ const KasirModule = {
         : trx.paymentMethod === "NON_TUNAI"
         ? '<div style="display:flex; justify-content:space-between; color:#1d4ed8;"><span>Diterima via:</span><strong>' + this.esc(trx.nonCashChannel || "QRIS") + ' (Lunas)</strong></div>'
         : '<div style="display:flex; justify-content:space-between; color:#b45309;"><span>Pelanggan:</span><strong>' + this.esc(trx.customerName) + '</strong></div>') +
-      '</div></div></div>'
+      '</div></div>' +
+      '<div style="display:grid; grid-template-columns:1.3fr 1fr; gap:8px; margin-top:10px;">' +
+      '<button type="button" id="btn-print-bt-receipt" class="btn btn-primary btn-sm" style="min-height:42px;">🖨️ Print Bluetooth</button>' +
+      '<button type="button" id="btn-share-receipt" class="btn btn-secondary btn-sm" style="min-height:42px;">📋 Salin / WA</button>' +
+      '</div>' +
+      '<div style="font-size:11px; color:#475569; margin-top:6px;">Tips: Pastikan aplikasi gratis <strong>RawBT</strong> terpasang di HP untuk cetak langsung ke printer Bluetooth 58mm.</div>' +
+      '</div>'
     );
+  },
+
+  resolveScannedSaleMode(prod) {
+    const packSize = Math.max(1, Number(prod.packSize) || 1);
+    const totalUnits = Number(prod.totalSmallestUnits) || 0;
+    if (this.scanSaleMode === "ECERAN" && packSize > 1) {
+      return "ECERAN";
+    }
+    return totalUnits >= packSize ? "BUNGKUS" : "ECERAN";
+  },
+
+  switchCartItemSaleMode(idx, targetMode, prodMap) {
+    const item = this.cart[idx];
+    if (!item || item.saleMode === targetMode) return;
+    const prod = prodMap.get(item.productId);
+    if (!prod) return;
+
+    const packSize = Math.max(1, Number(prod.packSize) || 1);
+    if (targetMode === "ECERAN" && packSize <= 1) {
+      Utils.showToast("Barang ini hanya dijual satuan.", "warning");
+      return;
+    }
+
+    const existingSameIdx = this.cart.findIndex(
+      (c, i) => i !== idx && c.productId === item.productId && c.saleMode === targetMode
+    );
+
+    if (existingSameIdx >= 0) {
+      const targetItem = this.cart[existingSameIdx];
+      const combinedQty = targetItem.qty + item.qty;
+      const oldMode = item.saleMode;
+      item.qty = 0;
+      if (this.canIncreaseQty(prod, targetItem, combinedQty)) {
+        targetItem.qty = combinedQty;
+        this.cart.splice(idx, 1);
+        Utils.showToast("Digabung ke baris " + (targetMode === "ECERAN" ? "Eceran" : "Bungkus"));
+      } else {
+        item.qty = combinedQty - targetItem.qty;
+        item.saleMode = oldMode;
+        Utils.showToast("Stok tidak cukup untuk digabung!", "warning");
+      }
+      this.render();
+      return;
+    }
+
+    const oldMode = item.saleMode;
+    const oldPrice = item.unitPrice;
+    item.saleMode = targetMode;
+    item.unitPrice = targetMode === "ECERAN" ? Number(prod.sellPriceRetail) : Number(prod.sellPricePack);
+
+    if (!this.canIncreaseQty(prod, item, item.qty)) {
+      item.saleMode = oldMode;
+      item.unitPrice = oldPrice;
+      Utils.showToast("Stok bungkus utuh tidak mencukupi!", "warning");
+      return;
+    }
+
+    Utils.showToast("Diubah ke " + (targetMode === "ECERAN" ? "Eceran" : "Bungkus"));
+    this.render();
   },
 
   bindCatalogItemEvents(products) {
@@ -525,6 +790,36 @@ const KasirModule = {
   bindEvents(products) {
     const prodMap = new Map(products.map((p) => [p.id, p]));
     this.bindCatalogItemEvents(products);
+
+    // TOMBOL PRINT BLUETOOTH & SALIN STRUK DI KASIR
+    const printBtBtn = document.getElementById("btn-print-bt-receipt");
+    if (printBtBtn && this.lastReceipt) {
+      printBtBtn.addEventListener("click", () => ReceiptPrinter.printBluetoothRawBT(this.lastReceipt));
+    }
+    const shareRecBtn = document.getElementById("btn-share-receipt");
+    if (shareRecBtn && this.lastReceipt) {
+      shareRecBtn.addEventListener("click", () => ReceiptPrinter.shareOrCopyReceipt(this.lastReceipt));
+    }
+
+    // EVENT PILIH MODE SCAN (BUNGKUS / ECERAN)
+    document.querySelectorAll("[data-scan-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.scanSaleMode = btn.getAttribute("data-scan-mode");
+        document.querySelectorAll("[data-scan-mode]").forEach((el) => {
+          el.classList.toggle("active", el.getAttribute("data-scan-mode") === this.scanSaleMode);
+        });
+        Utils.showToast("Mode scan: " + (this.scanSaleMode === "ECERAN" ? "Eceran" : "Bungkus"));
+      });
+    });
+
+    // EVENT TOMBOL UBAH BUNGKUS <-> ECERAN DI KERANJANG
+    document.querySelectorAll("[data-switch-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = parseInt(btn.getAttribute("data-switch-mode"), 10);
+        const targetMode = btn.getAttribute("data-target-mode");
+        this.switchCartItemSaleMode(idx, targetMode, prodMap);
+      });
+    });
 
     // EVENT PENGATURAN PROMO WEEKEND & GROSIR
     const togglePromoBtn = document.getElementById("btn-toggle-promo-panel");
@@ -629,11 +924,11 @@ const KasirModule = {
           : null;
 
         if (exact && Number(exact.totalSmallestUnits) > 0) {
-          const mode = Number(exact.totalSmallestUnits) >= Number(exact.packSize || 1) ? "BUNGKUS" : "ECERAN";
+          const mode = this.resolveScannedSaleMode(exact);
           this.addToCart(exact, mode);
           this.searchQuery = "";
           searchInp.value = "";
-          Utils.showToast(exact.name + " masuk keranjang!");
+          Utils.showToast(exact.name + " (" + (mode === "ECERAN" ? "Ecer" : "Bks") + ") masuk keranjang!");
           this.render();
           return;
         }
@@ -901,9 +1196,9 @@ const KasirModule = {
               const rawCode = codes[0].rawValue;
               const found = products.find((p) => p.barcode && p.barcode.toLowerCase() === rawCode.toLowerCase());
               if (found) {
-                const mode = Number(found.totalSmallestUnits) >= Number(found.packSize || 1) ? "BUNGKUS" : "ECERAN";
+                const mode = this.resolveScannedSaleMode(found);
                 this.addToCart(found, mode);
-                Utils.showToast("Scan berhasil: " + found.name);
+                Utils.showToast("Scan (" + (mode === "ECERAN" ? "Ecer" : "Bks") + "): " + found.name);
                 this.stopScanner();
                 this.render();
               } else {

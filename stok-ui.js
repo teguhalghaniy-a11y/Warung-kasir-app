@@ -75,6 +75,65 @@ const StokModule = {
     }
   },
 
+  async deleteProductFull(prodId) {
+    const prod = await WarungDB.get("products", prodId);
+    if (!prod) {
+      Utils.showToast("Barang tidak ditemukan.", "warning");
+      return false;
+    }
+
+    const packSize = Math.max(1, Number(prod.packSize) || 1);
+    const totalUnits = Number(prod.totalSmallestUnits) || 0;
+    const stockSummary =
+      packSize > 1
+        ? Math.floor(totalUnits / packSize) + " bungkus + " + (totalUnits % packSize) + " eceran"
+        : totalUnits + " satuan";
+
+    const ok = confirm(
+      'Hapus permanen barang "' + prod.name + '"?\n\n' +
+      '• Nama barang, harga, dan seluruh batch stok (' + stockSummary + ') akan dihapus dari daftar Stok & Kasir.\n' +
+      '• Riwayat transaksi lama yang sudah terjadi tetap aman di laporan.'
+    );
+    if (!ok) return false;
+
+    // 1. Hapus semua batch stok milik barang ini
+    const allBatches = await WarungDB.getAll("batches");
+    const relatedBatches = allBatches.filter((b) => b.productId === prod.id);
+    for (let i = 0; i < relatedBatches.length; i++) {
+      await WarungDB.delete("batches", relatedBatches[i].id);
+    }
+
+    // 2. Catat di riwayat log stok bahwa barang dihapus
+    await WarungDB.put("stock_logs", {
+      id: Utils.generateId("LOG"),
+      productId: prod.id,
+      productName: prod.name,
+      date: Utils.getTodayISO(),
+      time: Utils.getCurrentTimeStr(),
+      type: "HAPUS_BARANG",
+      changeSmallestUnits: -totalUnits,
+      balanceSmallestUnits: 0,
+      packSize: packSize,
+      note: "Barang dihapus permanen oleh pengguna"
+    });
+
+    // 3. Hapus master barang dari tabel products
+    await WarungDB.delete("products", prod.id);
+
+    // 4. Bersihkan juga jika kebetulan masih ada di keranjang kasir aktif
+    if (typeof KasirModule !== "undefined" && Array.isArray(KasirModule.cart)) {
+      KasirModule.cart = KasirModule.cart.filter((item) => item.productId !== prod.id);
+    }
+
+    Utils.showToast('Barang "' + prod.name + '" beserta stoknya telah dihapus!');
+    this.currentSubTab = "daftar";
+    await this.render();
+    if (typeof DashboardModule !== "undefined") {
+      await DashboardModule.render();
+    }
+    return true;
+  },
+
   async render() {
     this.stopScanner();
     document.querySelectorAll(".stok-subtab").forEach((tab) => {
@@ -194,9 +253,10 @@ const StokModule = {
         '<div class="sales-recap-mini"><span>Terjual Bks: <strong>' + p.soldStats.soldPacks + '</strong></span><span>Terjual Ecer: <strong>' + p.soldStats.soldRetail + '</strong></span><span>Total Unit: <strong>' + p.soldStats.totalSmallestSold + '</strong></span></div>' +
         '<div class="batch-section"><div class="batch-section-title">Rincian Batch Stok Fisik:</div>' + batchRows + '</div>' +
         (p.notes ? '<div class="product-notes">Catatan: ' + this.esc(p.notes) + '</div>' : '') +
-        '<div class="product-actions-row">' +
+        '<div class="product-actions-row" style="flex-wrap:wrap;">' +
         '<button type="button" class="btn btn-secondary btn-sm" data-edit-product="' + p.id + '">Edit Harga/Info</button>' +
         '<button type="button" class="btn btn-primary btn-sm" data-quick-restock="' + p.id + '">+ Tambah Batch</button>' +
+        '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626; border-color:#fecaca; background:#fff5f5;" data-delete-product="' + p.id + '">🗑️ Hapus</button>' +
         '</div></div>';
     });
 
@@ -221,6 +281,13 @@ const StokModule = {
           sel.value = id;
           sel.dispatchEvent(new Event("change"));
         }
+      });
+    });
+
+    document.querySelectorAll("[data-delete-product]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.getAttribute("data-delete-product");
+        await this.deleteProductFull(id);
       });
     });
   },
@@ -345,6 +412,12 @@ const StokModule = {
         '</div>';
     }
 
+    const deleteEditSection = isEdit
+      ? '<div style="margin-top:12px; padding-top:12px; border-top:1px dashed #cbd5e1;">' +
+        '<button type="button" id="btn-delete-product-in-form" class="btn btn-secondary btn-block" style="color:#dc2626; border-color:#fecaca; background:#fff5f5;">🗑️ Hapus Barang Ini Permanen (Beserta Semua Stok)</button>' +
+        '</div>'
+      : '';
+
     container.innerHTML = '<div class="card"><div class="card-header"><div>' +
       '<h2 class="card-title">' + (isEdit ? "Edit Data Barang" : "Input Barang Baru") + '</h2>' +
       '<p class="card-subtitle">Mendukung diskon beli supplier, grosir &amp; eceran</p></div>' +
@@ -369,11 +442,16 @@ const StokModule = {
       photoSection +
       '<div class="divider-label">Kemasan, Modal &amp; Harga Jual</div>' +
       '<div class="form-group"><label>Isi dalam 1 Bungkus / Satuan *</label>' +
-      '<input type="number" id="prod-pack-size" class="form-control" min="1" value="' + (isEdit ? editProd.packSize : 1) + '" ' + (isEdit ? "readonly" : "") + ' required />' +
-      '<small class="field-hint">Isi <strong>1</strong> jika tidak diecer. Isi misal <strong>10</strong> atau <strong>12</strong> jika dijual eceran.</small></div>' +
+      '<input type="number" id="prod-pack-size" class="form-control" min="1" value="' + (isEdit ? editProd.packSize : 1) + '" ' +
+      (isEdit ? 'readonly style="background:#f1f5f9; color:#64748b; cursor:not-allowed;"' : '') + ' required />' +
+      '<small class="field-hint">' +
+      (isEdit
+        ? '<strong>Terkunci saat edit</strong> agar hitungan sisa stok eceran &amp; batch tidak berubah.'
+        : 'Isi <strong>1</strong> jika tidak diecer. Isi misal <strong>10</strong> atau <strong>12</strong> jika dijual eceran.') +
+      '</small></div>' +
       '<div class="form-row">' +
       '<div class="form-group"><label>Harga Beli / Bungkus *</label><input type="number" id="prod-buy-pack" class="form-control" min="0" value="' + (isEdit ? editProd.buyPricePack : "") + '" required /></div>' +
-      '<div class="form-group"><label>Diskon Beli Supplier (%)</label><input type="text" id="prod-buy-disc" class="form-control" placeholder="0 atau 5+2" value="' + (isEdit ? this.esc(editProd.buyDiscountStr || "") : "") + '" /></div>' +
+      '<div class="form-group"><label>' + (isEdit ? 'Diskon Beli Baru (%)' : 'Diskon Beli Supplier (%)') + '</label><input type="text" id="prod-buy-disc" class="form-control" placeholder="' + (isEdit ? 'Kosongkan jika tetap' : '0 atau 5+2') + '" value="" /></div>' +
       '</div>' +
       '<div id="prod-net-buy-preview" class="info-callout" style="font-size:12.5px;">Modal Bersih / Bungkus: <strong>Rp0</strong></div>' +
       '<div class="form-group"><label>Harga Jual / Bungkus *</label><input type="number" id="prod-sell-pack" class="form-control" min="0" value="' + (isEdit ? editProd.sellPricePack : "") + '" required /></div>' +
@@ -389,7 +467,18 @@ const StokModule = {
       initStockSection +
       '<div class="form-group"><label>Catatan Tambahan</label><input type="text" id="prod-notes" class="form-control" placeholder="Opsional" value="' + (isEdit ? this.esc(editProd.notes || "") : "") + '" /></div>' +
       '<button type="submit" class="btn btn-primary btn-block">' + (isEdit ? "Simpan Perubahan" : "Simpan Barang") + '</button>' +
+      deleteEditSection +
       '</form></div>';
+
+    if (isEdit) {
+      const delInFormBtn = document.getElementById("btn-delete-product-in-form");
+      if (delInFormBtn) {
+        delInFormBtn.addEventListener("click", async () => {
+          this.stopScanner();
+          await this.deleteProductFull(editProd.id);
+        });
+      }
+    }
 
     const scanFormBtn = document.getElementById("btn-scan-form-barcode");
     if (scanFormBtn) {
@@ -516,7 +605,7 @@ const StokModule = {
           name: name, category: category, barcode: barcode, photo: this.tempPhotoBase64,
           buyPricePack: buyPricePack, sellPricePack: sellPricePack,
           buyPriceRetail: buyPriceRetail, sellPriceRetail: sellPriceRetail,
-          buyDiscountStr: buyDiscountStr,
+          buyDiscountStr: buyDiscountStr || old.buyDiscountStr || "",
           wholesaleMinQty: wholesaleMinQty,
           wholesaleDiscountStr: wholesaleDiscountStr,
           notes: notes
