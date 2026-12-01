@@ -1,5 +1,78 @@
+const NativeFileSaver = {
+  async saveTextFile({ fileName, content, mimeType, title }) {
+    // Jalur 1: Gunakan Capacitor Filesystem + Share (Paling stabil di APK Android)
+    const cap = window.Capacitor;
+    const Filesystem = cap && cap.Plugins && cap.Plugins.Filesystem;
+    const Share = cap && cap.Plugins && cap.Plugins.Share;
+
+    if (Filesystem) {
+      try {
+        // Ubah teks UTF-8 (termasuk BOM Excel) ke Base64 dengan aman
+        const utf8Bytes = new TextEncoder().encode(content);
+        let binary = "";
+        for (let i = 0; i < utf8Bytes.length; i++) {
+          binary += String.fromCharCode(utf8Bytes[i]);
+        }
+        const base64Data = btoa(binary);
+
+        // Simpan ke folder Documents atau Cache
+        const targetDir = "DOCUMENTS";
+        const saved = await Filesystem.writeFile({
+          path: fileName,
+          data: base64Data,
+          directory: targetDir,
+          recursive: true
+        });
+
+        if (Share && saved && saved.uri) {
+          await Share.share({
+            title: title || fileName,
+            text: "File " + fileName,
+            url: saved.uri,
+            dialogTitle: "Simpan atau Bagikan File"
+          });
+        }
+        return "Folder Documents/" + fileName;
+      } catch (err) {
+        console.warn("Capacitor Filesystem fallback:", err);
+      }
+    }
+
+    // Jalur 2: Web Share API dengan File Object
+    const blob = new Blob([content], { type: mimeType });
+    if (navigator.canShare && typeof File !== "undefined") {
+      try {
+        const fileObj = new File([blob], fileName, { type: mimeType });
+        if (navigator.canShare({ files: [fileObj] })) {
+          await navigator.share({
+            title: title || fileName,
+            files: [fileObj]
+          });
+          return fileName;
+        }
+      } catch (e) {}
+    }
+
+    // Jalur 3: Data URI (Lebih didukung oleh Android WebView DownloadListener daripada blob:)
+    const reader = new FileReader();
+    const dataUrl = await new Promise((resolve, reject) => {
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Gagal mengonversi file"));
+      reader.readAsDataURL(blob);
+    });
+
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return "Folder Download/" + fileName;
+  }
+};
+
 const PinGuard = {
-  SESSION_MS: 5 * 60 * 1000, // Buka kunci otomatis berlaku 5 menit
+  SESSION_MS: 5 * 60 * 1000,
   unlockedUntil: 0,
 
   async getPinConfig() {
@@ -184,7 +257,7 @@ const ExcelExporter = {
 
       '<div style="display:grid; grid-template-columns:1fr 1.3fr; gap:8px;">' +
       '<button type="button" id="xls-cancel-btn" class="btn btn-secondary">Batal</button>' +
-      '<button type="button" id="xls-confirm-btn" class="btn btn-primary">⬇️ Unduh Excel</button>' +
+      '<button type="button" id="xls-confirm-btn" class="btn btn-primary">⬇️ Simpan / Bagikan</button>' +
       '</div>' +
       '</div>';
 
@@ -282,9 +355,9 @@ const ExcelExporter = {
       }
       overlay.remove();
       try {
-        const fname = await this.exportFullWorkbook({ startDate, endDate });
+        const savedInfo = await this.exportFullWorkbook({ startDate, endDate });
         if (typeof Utils !== "undefined") {
-          Utils.showToast("Pembukuan Excel diunduh: " + fname);
+          Utils.showToast("Excel tersimpan: " + savedInfo);
         }
       } catch (err) {
         if (typeof Utils !== "undefined") {
@@ -328,7 +401,6 @@ const ExcelExporter = {
       ? "Semua Periode (Dari Awal s/d " + today + ")"
       : (startDate || "Awal") + " s/d " + (endDate || "Sekarang");
 
-    // Hitung ringkasan pembukuan sesuai periode terpilih
     const totalNota = transactions.length;
     const totalGrossSales = transactions.reduce((s, t) => s + this.num(t.totalAmount), 0);
     const totalRealizedRev = transactions.reduce((s, t) => s + this.num(t.realizedRevenue), 0);
@@ -358,7 +430,6 @@ const ExcelExporter = {
       '<h2>PEMBUKUAN TOKO: ' + this.esc(storeName.toUpperCase()) + '</h2>' +
       '<p><strong>Periode Laporan:</strong> ' + this.esc(periodLabel) + ' &nbsp;|&nbsp; <strong>Dicetak:</strong> ' + this.esc(today) + '</p>';
 
-    // TABEL 1: RINGKASAN KEUANGAN & ASET
     html +=
       '<h3>1. RINGKASAN KEUANGAN (' + this.esc(periodLabel) + ')</h3>' +
       '<table>' +
@@ -372,7 +443,6 @@ const ExcelExporter = {
       '<tr><td ' + tdStyle + '>Estimasi Nilai Jual Stok di Rak Saat Ini (Posisi Terkini)</td><td ' + numStyle + '>' + this.num(totalAssetJual) + '</td></tr>' +
       '</table><br/>';
 
-    // TABEL 2: RIWAYAT TRANSAKSI PENJUALAN (PERIODE TERPILIH)
     html +=
       '<h3>2. RIWAYAT TRANSAKSI PENJUALAN (' + transactions.length + ' Nota)</h3>' +
       '<table><tr>' +
@@ -416,7 +486,6 @@ const ExcelExporter = {
     }
     html += '</table><br/>';
 
-    // TABEL 3: BUKU PIUTANG PELANGGAN (PERIODE TERPILIH)
     html +=
       '<h3>3. BUKU PIUTANG PELANGGAN (' + debts.length + ' Catatan)</h3>' +
       '<table><tr>' +
@@ -449,7 +518,6 @@ const ExcelExporter = {
     }
     html += '</table><br/>';
 
-    // TABEL 4: LOG PERGERAKAN STOK (PERIODE TERPILIH)
     html +=
       '<h3>4. RIWAYAT PERGERAKAN STOK (' + stockLogs.length + ' Log)</h3>' +
       '<table><tr>' +
@@ -480,7 +548,6 @@ const ExcelExporter = {
     }
     html += '</table><br/>';
 
-    // TABEL 5: POSISI STOK BARANG SAAT INI
     html +=
       '<h3>5. DAFTAR HARGA &amp; POSISI STOK BARANG SAAT INI (' + products.length + ' Item)</h3>' +
       '<table><tr>' +
@@ -535,30 +602,12 @@ const ExcelExporter = {
     }
 
     const fileName = "Pembukuan_" + storeName.replace(/[^a-zA-Z0-9]/g, "_") + "_" + suffix + ".xls";
-    const blob = new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" });
-
-    if (navigator.canShare && typeof File !== "undefined") {
-      try {
-        const fileObj = new File([blob], fileName, { type: "application/vnd.ms-excel" });
-        if (navigator.canShare({ files: [fileObj] })) {
-          await navigator.share({
-            title: "Pembukuan Excel " + storeName,
-            files: [fileObj]
-          });
-          return fileName;
-        }
-      } catch (e) {}
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return fileName;
+    return await NativeFileSaver.saveTextFile({
+      fileName,
+      content: "\ufeff" + html,
+      mimeType: "application/vnd.ms-excel;charset=utf-8",
+      title: "Pembukuan Excel " + storeName
+    });
   }
 };
 
@@ -919,13 +968,25 @@ const App = {
     const exportBtn = document.getElementById("btn-export-backup");
     if (exportBtn) {
       exportBtn.addEventListener("click", async () => {
-        if (typeof LaporanData === "undefined") {
-          Utils.showToast("Modul laporan-data.js belum terbaca.", "danger");
-          return;
-        }
         try {
-          await LaporanData.exportDatabaseJson();
-          Utils.showToast("File backup JSON berhasil dibuat!");
+          const storeNames = Array.from(WarungDB.db.objectStoreNames);
+          const dump = {
+            app: "WarungMaduraPOS",
+            exportedAt: new Date().toISOString(),
+            stores: {}
+          };
+          for (const sName of storeNames) {
+            dump.stores[sName] = await WarungDB.getAll(sName);
+          }
+          const today = typeof Utils !== "undefined" ? Utils.getTodayISO() : new Date().toISOString().slice(0, 10);
+          const fileName = "Backup_Fuzamart_" + today + ".json";
+          const savedInfo = await NativeFileSaver.saveTextFile({
+            fileName,
+            content: JSON.stringify(dump, null, 2),
+            mimeType: "application/json;charset=utf-8",
+            title: "Backup Database Fuzamart"
+          });
+          Utils.showToast("Backup tersimpan: " + savedInfo);
         } catch (err) {
           Utils.showToast("Gagal membuat backup: " + err.message, "danger");
         }
