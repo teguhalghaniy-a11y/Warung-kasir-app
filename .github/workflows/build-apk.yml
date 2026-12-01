@@ -29,17 +29,17 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Instal Capacitor & Salin File Web
+      - name: Instal Capacitor, Plugin File & Salin File Web
         run: |
           npm install
+          npm install @capacitor/filesystem @capacitor/share
           npm run prepare-web
 
-      - name: Buat Proyek Android, Izin Kamera & AdMob App ID
+      - name: Buat Proyek Android, Izin Kamera, Penyimpanan & AdMob App ID
         run: |
           npx cap add android
-          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i "s/<\/application>/    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"\/>\n    <\/application>/" android/app/src/main/AndroidManifest.xml
-          # Naikkan versionCode otomatis berdasarkan nomor run GitHub agar selalu bisa update
           sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"1.0.${GITHUB_RUN_NUMBER}\"/" android/app/build.gradle
           npx cap sync android
@@ -50,7 +50,6 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease
 
-          # Buat keystore dengan tanggal pembuatan tetap agar signature 100% sama setiap build
           keytool -genkeypair -v \
             -keystore fuzamart-release.keystore \
             -alias "${KEY_ALIAS}" \
@@ -60,7 +59,6 @@ jobs:
             -keypass "${KEYSTORE_PASS}" \
             -dname "CN=Fuzamart, OU=WarungPOS, O=Fuzamart, L=Indonesia, ST=ID, C=ID"
 
-          # Align & Sign APK Release
           BUILD_TOOLS_DIR=$(ls -d ${ANDROID_HOME}/build-tools/* | sort -V | tail -n 1)
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           SIGNED_APK="app/build/outputs/apk/release/Fuzamart-POS.apk"
