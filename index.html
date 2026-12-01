@@ -162,6 +162,58 @@
 
       <!-- VIEW 7: PENGATURAN -->
       <section id="view-pengaturan" class="view-section">
+        <!-- KARTU KEAMANAN PIN PEMILIK -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🔐 Keamanan PIN Pemilik</h2>
+              <p class="card-subtitle">Kunci edit harga, hapus barang, stok opname &amp; retur nota</p>
+            </div>
+            <span id="pin-status-badge" class="tag-badge">Nonaktif</span>
+          </div>
+          <div class="form-stack">
+            <div class="form-group checkbox-group">
+              <input type="checkbox" id="set-pin-enabled" />
+              <label for="set-pin-enabled">Aktifkan Kunci PIN (Matikan jika hanya 1 pengguna)</label>
+            </div>
+            <div id="pin-setup-fields" class="form-stack hidden">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="set-pin-code">PIN Pemilik (4 - 6 Angka)</label>
+                  <input type="password" id="set-pin-code" class="form-control" inputmode="numeric" maxlength="6" placeholder="Contoh: 1234" />
+                </div>
+                <div class="form-group">
+                  <label for="set-pin-confirm">Ulangi PIN</label>
+                  <input type="password" id="set-pin-confirm" class="form-control" inputmode="numeric" maxlength="6" placeholder="Ketik ulang PIN" />
+                </div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="btn-save-pin" class="btn btn-primary" style="flex:1;">Simpan Pengaturan PIN</button>
+                <button type="button" id="btn-lock-pin-now" class="btn btn-secondary hidden">🔒 Kunci Sekarang</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KARTU EKSPOR EXCEL & BACKUP -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">📊 Ekspor Excel &amp; Backup Data</h2>
+              <p class="card-subtitle">Unduh pembukuan Excel (.xls) atau cadangan database (.json)</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <button type="button" id="btn-export-excel" class="btn btn-primary btn-block">📗 Ekspor Pembukuan ke Excel (.xls)</button>
+            <button type="button" id="btn-export-backup" class="btn btn-secondary btn-block">⬇️ Unduh File Backup Database (.json)</button>
+            <label class="btn btn-secondary btn-block" style="text-align:center; cursor:pointer;">
+              ⬆️ Pulihkan Data dari File Backup (.json)
+              <input type="file" id="input-import-backup" accept=".json,application/json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <!-- KARTU PENGATURAN TOKO -->
         <div class="card">
           <div class="card-header">
             <div>
@@ -169,21 +221,6 @@
               <p class="card-subtitle">Data tersimpan permanen di penyimpanan lokal HP</p>
             </div>
           </div>
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Backup &amp; Restore Database</h2>
-              <p class="card-subtitle">Simpan cadangan data stok, transaksi &amp; hutang ke file JSON HP</p>
-            </div>
-          </div>
-          <div class="form-stack">
-            <button type="button" id="btn-export-backup" class="btn btn-primary btn-block">⬇️ Unduh / Simpan File Backup (.json)</button>
-            <label class="btn btn-secondary btn-block" style="text-align:center; cursor:pointer;">
-              ⬆️ Pulihkan Data dari File Backup (.json)
-              <input type="file" id="input-import-backup" accept=".json,application/json" hidden />
-            </label>
-          </div>
-        </div>
 
           <form id="form-settings" class="form-stack">
             <div class="form-group">
@@ -206,7 +243,7 @@
                 <input type="number" id="set-exp-days" class="form-control" min="1" value="30" required />
               </div>
             </div>
-    <div class="form-group checkbox-group">
+            <div class="form-group checkbox-group">
               <input type="checkbox" id="set-enable-photos" checked />
               <label for="set-enable-photos">Aktifkan Fitur Foto Produk</label>
             </div>
@@ -292,7 +329,6 @@
   <script src="laporan-data.js?v=5"></script>
   <script src="laporan-ui.js?v=5"></script>
   <script src="admob-bridge.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
-
