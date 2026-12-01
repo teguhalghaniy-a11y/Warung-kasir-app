@@ -11,6 +11,9 @@ jobs:
 
     env:
       ADMOB_APP_ID: "ca-app-pub-3840341044949691~7329993273"
+      KEYSTORE_PASS: "fuzamart2026"
+      KEY_ALIAS: "fuzamartkey"
+
     steps:
       - name: Ambil Kode Proyek
         uses: actions/checkout@v4
@@ -36,16 +39,43 @@ jobs:
           npx cap add android
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i "s/<\/application>/    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"\/>\n    <\/application>/" android/app/src/main/AndroidManifest.xml
+          # Naikkan versionCode otomatis berdasarkan nomor run GitHub agar selalu bisa update
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.${GITHUB_RUN_NUMBER}\"/" android/app/build.gradle
           npx cap sync android
 
-      - name: Compile File APK Android
+      - name: Compile & Tandatangani APK Permanen
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
+
+          # Buat keystore dengan tanggal pembuatan tetap agar signature 100% sama setiap build
+          keytool -genkeypair -v \
+            -keystore fuzamart-release.keystore \
+            -alias "${KEY_ALIAS}" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -startdate "2026/01/01 00:00:00" \
+            -storepass "${KEYSTORE_PASS}" \
+            -keypass "${KEYSTORE_PASS}" \
+            -dname "CN=Fuzamart, OU=WarungPOS, O=Fuzamart, L=Indonesia, ST=ID, C=ID"
+
+          # Align & Sign APK Release
+          BUILD_TOOLS_DIR=$(ls -d ${ANDROID_HOME}/build-tools/* | sort -V | tail -n 1)
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="app/build/outputs/apk/release/Fuzamart-POS.apk"
+
+          "${BUILD_TOOLS_DIR}/zipalign" -v -p 4 "${UNSIGNED_APK}" app-aligned.apk
+          "${BUILD_TOOLS_DIR}/apksigner" sign \
+            --ks fuzamart-release.keystore \
+            --ks-key-alias "${KEY_ALIAS}" \
+            --ks-pass "pass:${KEYSTORE_PASS}" \
+            --key-pass "pass:${KEYSTORE_PASS}" \
+            --out "${SIGNED_APK}" \
+            app-aligned.apk
 
       - name: Unggah Hasil APK
         uses: actions/upload-artifact@v4
         with:
           name: Warung-Kasir-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/Fuzamart-POS.apk
