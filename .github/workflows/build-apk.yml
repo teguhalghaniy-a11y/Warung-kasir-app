@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -31,8 +32,8 @@ jobs:
 
       - name: Instal Capacitor, Plugin File & Salin File Web
         run: |
-          npm install
-          npm install @capacitor/filesystem @capacitor/share
+          npm install --legacy-peer-deps
+          npm install @capacitor/filesystem @capacitor/share --legacy-peer-deps
           npm run prepare-web
 
       - name: Buat Proyek Android, Izin Kamera, Penyimpanan & AdMob App ID
