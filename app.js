@@ -1,13 +1,65 @@
 const NativeFileSaver = {
+  showBackupModal(fileName, content, savedLocation) {
+    const existing = document.getElementById("backup-result-overlay");
+    if (existing) existing.remove();
+
+    const isJson = fileName.endsWith(".json");
+    const overlay = document.createElement("div");
+    overlay.id = "backup-result-overlay";
+    overlay.style.cssText =
+      "position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:9999; " +
+      "display:flex; align-items:center; justify-content:center; padding:16px;";
+
+    overlay.innerHTML =
+      '<div style="background:#ffffff; width:100%; max-width:380px; border-radius:16px; padding:18px; box-shadow:0 12px 32px rgba(0,0,0,0.35);">' +
+      '<div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:4px;">✅ File Siap Disimpan</div>' +
+      '<div style="font-size:12px; color:#475569; margin-bottom:10px;">Nama file: <strong>' + fileName + '</strong><br/>Lokasi otomatis: <strong>' + savedLocation + '</strong></div>' +
+      (isJson
+        ? '<textarea id="backup-raw-text" readonly style="width:100%; height:110px; font-size:11px; font-family:monospace; padding:8px; border:1px solid #cbd5e1; border-radius:8px; box-sizing:border-box; margin-bottom:10px;"></textarea>'
+        : '<div style="font-size:12px; background:#f0fdf4; color:#166534; padding:10px; border-radius:8px; border:1px solid #bbf7d0; margin-bottom:10px;">Jika menu Bagikan tidak muncul otomatis, buka aplikasi <strong>File Saya / File Manager</strong> lalu cek folder <strong>Documents</strong> atau <strong>Download</strong>.</div>') +
+      '<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">' +
+      (isJson
+        ? '<button type="button" id="btn-copy-backup-text" class="btn btn-primary">📋 Salin Teks JSON</button>'
+        : '<button type="button" id="btn-close-backup-ok" class="btn btn-primary">Selesai</button>') +
+      '<button type="button" id="btn-close-backup-modal" class="btn btn-secondary">Tutup</button>' +
+      '</div>' +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    if (isJson) {
+      const ta = document.getElementById("backup-raw-text");
+      if (ta) ta.value = content;
+      const copyBtn = document.getElementById("btn-copy-backup-text");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(content);
+            if (typeof Utils !== "undefined") Utils.showToast("Teks backup disalin! Tempel di catatan / WhatsApp.");
+          } catch (e) {
+            ta.select();
+            document.execCommand("copy");
+            if (typeof Utils !== "undefined") Utils.showToast("Teks backup disalin!");
+          }
+        });
+      }
+    } else {
+      const okBtn = document.getElementById("btn-close-backup-ok");
+      if (okBtn) okBtn.addEventListener("click", () => overlay.remove());
+    }
+
+    document.getElementById("btn-close-backup-modal").addEventListener("click", () => overlay.remove());
+  },
+
   async saveTextFile({ fileName, content, mimeType, title }) {
-    // Jalur 1: Gunakan Capacitor Filesystem + Share (Paling stabil di APK Android)
     const cap = window.Capacitor;
     const Filesystem = cap && cap.Plugins && cap.Plugins.Filesystem;
     const Share = cap && cap.Plugins && cap.Plugins.Share;
+    let savedLocation = "Folder Download / Documents";
 
+    // Jalur 1: Capacitor Filesystem + Share
     if (Filesystem) {
       try {
-        // Ubah teks UTF-8 (termasuk BOM Excel) ke Base64 dengan aman
         const utf8Bytes = new TextEncoder().encode(content);
         let binary = "";
         for (let i = 0; i < utf8Bytes.length; i++) {
@@ -15,14 +67,13 @@ const NativeFileSaver = {
         }
         const base64Data = btoa(binary);
 
-        // Simpan ke folder Documents atau Cache
-        const targetDir = "DOCUMENTS";
         const saved = await Filesystem.writeFile({
           path: fileName,
           data: base64Data,
-          directory: targetDir,
+          directory: "DOCUMENTS",
           recursive: true
         });
+        savedLocation = "Penyimpanan Internal / Documents / " + fileName;
 
         if (Share && saved && saved.uri) {
           await Share.share({
@@ -32,13 +83,14 @@ const NativeFileSaver = {
             dialogTitle: "Simpan atau Bagikan File"
           });
         }
-        return "Folder Documents/" + fileName;
+        this.showBackupModal(fileName, content, savedLocation);
+        return savedLocation;
       } catch (err) {
-        console.warn("Capacitor Filesystem fallback:", err);
+        console.warn("Filesystem error:", err);
       }
     }
 
-    // Jalur 2: Web Share API dengan File Object
+    // Jalur 2: Web Share API
     const blob = new Blob([content], { type: mimeType });
     if (navigator.canShare && typeof File !== "undefined") {
       try {
@@ -48,12 +100,13 @@ const NativeFileSaver = {
             title: title || fileName,
             files: [fileObj]
           });
+          this.showBackupModal(fileName, content, "Dibagikan via Menu Share");
           return fileName;
         }
       } catch (e) {}
     }
 
-    // Jalur 3: Data URI (Lebih didukung oleh Android WebView DownloadListener daripada blob:)
+    // Jalur 3: Fallback Data URI + Modal Salin Teks Darurat
     const reader = new FileReader();
     const dataUrl = await new Promise((resolve, reject) => {
       reader.onload = () => resolve(reader.result);
@@ -67,7 +120,9 @@ const NativeFileSaver = {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    return "Folder Download/" + fileName;
+
+    this.showBackupModal(fileName, content, savedLocation);
+    return savedLocation;
   }
 };
 
