@@ -33,27 +33,19 @@ jobs:
         run: |
           npm install
           CAP_MAJOR=$(node -p "require('./node_modules/@capacitor/core/package.json').version.split('.')[0]")
-          echo "Versi Capacitor terdeteksi: v${CAP_MAJOR}"
           npm install "@capacitor/filesystem@^${CAP_MAJOR}.0.0" "@capacitor/share@^${CAP_MAJOR}.0.0"
           npm run prepare-web
 
-      - name: Buat Proyek Android, Izin Kamera, Penyimpanan & AdMob App ID
+      - name: Buat Proyek Android & Konfigurasi Signing Permanen Gradle
         run: |
           npx cap add android
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i "s/<\/application>/    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"\/>\n    <\/application>/" android/app/src/main/AndroidManifest.xml
           sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"1.0.${GITHUB_RUN_NUMBER}\"/" android/app/build.gradle
-          npx cap sync android
 
-      - name: Compile & Tandatangani APK Permanen
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease
-
-          keytool -genkeypair -v \
-            -keystore fuzamart-release.keystore \
+          keytool -genkeypair -noprompt \
+            -keystore android/app/fuzamart.jks \
             -alias "${KEY_ALIAS}" \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -startdate "2026/01/01 00:00:00" \
@@ -61,21 +53,35 @@ jobs:
             -keypass "${KEYSTORE_PASS}" \
             -dname "CN=Fuzamart, OU=WarungPOS, O=Fuzamart, L=Indonesia, ST=ID, C=ID"
 
-          BUILD_TOOLS_DIR=$(ls -d ${ANDROID_HOME}/build-tools/* | sort -V | tail -n 1)
-          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          SIGNED_APK="app/build/outputs/apk/release/Fuzamart-POS.apk"
+          cat << 'EOF' >> android/app/build.gradle
 
-          "${BUILD_TOOLS_DIR}/zipalign" -v -p 4 "${UNSIGNED_APK}" app-aligned.apk
-          "${BUILD_TOOLS_DIR}/apksigner" sign \
-            --ks fuzamart-release.keystore \
-            --ks-key-alias "${KEY_ALIAS}" \
-            --ks-pass "pass:${KEYSTORE_PASS}" \
-            --key-pass "pass:${KEYSTORE_PASS}" \
-            --out "${SIGNED_APK}" \
-            app-aligned.apk
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("fuzamart.jks")
+                      storePassword "fuzamart2026"
+                      keyAlias "fuzamartkey"
+                      keyPassword "fuzamart2026"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          EOF
+
+          npx cap sync android
+
+      - name: Compile APK Release Resmi
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
 
       - name: Unggah Hasil APK
         uses: actions/upload-artifact@v4
         with:
           name: Warung-Kasir-APK
-          path: android/app/build/outputs/apk/release/Fuzamart-POS.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
