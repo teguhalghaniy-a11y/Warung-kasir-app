@@ -11,9 +11,7 @@ jobs:
 
     env:
       ADMOB_APP_ID: "ca-app-pub-3840341044949691~7329993273"
-    
       KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-
       KEY_ALIAS: "fuzamartkey"
 
     steps:
@@ -40,6 +38,11 @@ jobs:
 
       - name: Buat Proyek Android & Konfigurasi Signing Permanen Gradle
         run: |
+          if [ -z "${KEYSTORE_PASS}" ]; then
+            echo "ERROR: Secret KEYSTORE_PASS belum diisi di Settings -> Secrets and variables -> Actions!"
+            exit 1
+          fi
+
           npx cap add android
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i "s/<\/application>/    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"\/>\n    <\/application>/" android/app/src/main/AndroidManifest.xml
@@ -61,9 +64,9 @@ jobs:
               signingConfigs {
                   release {
                       storeFile file("fuzamart.jks")
-                      storePassword "fuzamart2026"
-                      keyAlias "fuzamartkey"
-                      keyPassword "fuzamart2026"
+                      storePassword System.getenv("KEYSTORE_PASS")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEYSTORE_PASS")
                   }
               }
               buildTypes {
