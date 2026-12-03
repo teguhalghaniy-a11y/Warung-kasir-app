@@ -11,8 +11,10 @@ jobs:
 
     env:
       ADMOB_APP_ID: "ca-app-pub-3840341044949691~7329993273"
-      KEYSTORE_PASS: "fuzamart2026"
-      KEY_ALIAS: "fuzamartkey"
+    
+      KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+
+    KEY_ALIAS: "fuzamartkey"
 
     steps:
       - name: Ambil Kode Proyek
