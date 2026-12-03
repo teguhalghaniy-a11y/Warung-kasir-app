@@ -110,7 +110,6 @@ const NativeFileSaver = {
       let shareUri = "";
       let statusInfo = "";
 
-      // 1. Coba simpan langsung ke folder publik DOCUMENTS
       try {
         const docSaved = await Filesystem.writeFile({
           path: fileName,
@@ -126,7 +125,6 @@ const NativeFileSaver = {
         console.warn("DOCUMENTS write skipped:", docErr);
       }
 
-      // 2. Selalu tulis ke CACHE (bebas izin Android 11-15) agar Share.share 100% berhasil
       try {
         const cacheSaved = await Filesystem.writeFile({
           path: fileName,
@@ -162,7 +160,6 @@ const NativeFileSaver = {
       }
     }
 
-    // Fallback Web Share / Data URI
     const blob = new Blob([content], { type: mimeType });
     if (navigator.canShare && typeof File !== "undefined") {
       try {
@@ -1124,15 +1121,42 @@ const App = {
       importInput.addEventListener("change", async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        if (!confirm("Pulihkan data dari file backup ini? Data yang cocok ID-nya akan diperbarui.")) {
+        if (!confirm("Pulihkan data dari file backup ini? Semua data barang, batch stok, transaksi & hutang akan dipulihkan.")) {
           importInput.value = "";
           return;
         }
         try {
-          const count = await LaporanData.importDatabaseJson(file);
+          const rawText = await file.text();
+          const parsed = JSON.parse(rawText);
+
+          if (!parsed || !parsed.stores || typeof parsed.stores !== "object") {
+            throw new Error("Format file JSON bukan backup WarungMaduraPOS yang valid.");
+          }
+
+          const availableStores = Array.from(WarungDB.db.objectStoreNames);
+          let totalRestored = 0;
+          let productRestored = 0;
+
+          for (const storeName of availableStores) {
+            const records = parsed.stores[storeName];
+            if (!Array.isArray(records)) continue;
+
+            for (const item of records) {
+              try {
+                await WarungDB.put(storeName, item);
+                totalRestored++;
+                if (storeName === "products") productRestored++;
+              } catch (itemErr) {
+                console.warn("Lewati record bermasalah di " + storeName + ":", itemErr);
+              }
+            }
+          }
+
           await this.applyStoreSettings();
           await DashboardModule.render();
-          Utils.showToast("Restore berhasil (" + count + " record dipulihkan)!");
+          Utils.showToast(
+            "Restore tuntas! " + productRestored + " barang & total " + totalRestored + " data dipulihkan."
+          );
         } catch (err) {
           Utils.showToast("Gagal restore: " + err.message, "danger");
         } finally {
