@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
+      APP_NAME: "Kasir Enjoy"
       ADMOB_APP_ID: "ca-app-pub-3840341044949691~7329993273"
       KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
       KEY_ALIAS: "fuzamartkey"
@@ -36,7 +37,7 @@ jobs:
           npm install "@capacitor/filesystem@^${CAP_MAJOR}.0.0" "@capacitor/share@^${CAP_MAJOR}.0.0"
           npm run prepare-web
 
-      - name: Buat Proyek Android, Ganti Ikon APK & Konfigurasi Signing
+      - name: Buat Proyek Android, Ganti Nama & Ikon APK HD, Konfigurasi Signing
         run: |
           if [ -z "${KEYSTORE_PASS}" ]; then
             echo "ERROR: Secret KEYSTORE_PASS belum diisi di Settings -> Secrets and variables -> Actions!"
@@ -45,18 +46,33 @@ jobs:
 
           npx cap add android
 
-          # Ganti semua ikon Android menggunakan icon.png jika tersedia
+          # Ubah nama aplikasi di layar HP menjadi "Kasir Enjoy"
+          sed -i "s/<string name=\"app_name\">.*<\/string>/<string name=\"app_name\">${APP_NAME}<\/string>/" android/app/src/main/res/values/strings.xml
+          sed -i "s/<string name=\"title_activity_main\">.*<\/string>/<string name=\"title_activity_main\">${APP_NAME}<\/string>/" android/app/src/main/res/values/strings.xml
+
+          # Ganti semua ikon Android dengan resolusi penuh resmi & filter tajam (HD)
           if [ -f "icon.png" ]; then
-            echo "Mengganti ikon APK dengan icon.png..."
+            echo "Mengganti ikon APK dengan icon.png (HD)..."
             sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
+
+            # 1. Ikon Klasik & Round (48dp)
             for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
               DENSITY="${pair%%:*}"
               SIZE="${pair##*:}"
               DIR="android/app/src/main/res/mipmap-${DENSITY}"
               mkdir -p "${DIR}"
-              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher.png"
-              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher_round.png"
-              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher_foreground.png"
+              convert icon.png -filter Lanczos -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" -strip "${DIR}/ic_launcher.png"
+              convert icon.png -filter Lanczos -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" -strip "${DIR}/ic_launcher_round.png"
+            done
+
+            # 2. Adaptive Icon Foreground (108dp penuh + ruang aman 72% agar tidak kepotong/zoom pecah)
+            for pair in "mdpi:108" "hdpi:162" "xhdpi:216" "xxhdpi:324" "xxxhdpi:432"; do
+              DENSITY="${pair%%:*}"
+              FULL="${pair##*:}"
+              SAFE=$(( FULL * 72 / 100 ))
+              DIR="android/app/src/main/res/mipmap-${DENSITY}"
+              mkdir -p "${DIR}"
+              convert icon.png -filter Lanczos -resize "${SAFE}x${SAFE}" -background none -gravity center -extent "${FULL}x${FULL}" -strip "${DIR}/ic_launcher_foreground.png"
             done
           fi
 
@@ -104,5 +120,5 @@ jobs:
       - name: Unggah Hasil APK
         uses: actions/upload-artifact@v4
         with:
-          name: Warung-Kasir-APK
+          name: Kasir-Enjoy-APK
           path: android/app/build/outputs/apk/release/app-release.apk
