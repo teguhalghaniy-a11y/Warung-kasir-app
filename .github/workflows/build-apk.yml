@@ -36,7 +36,7 @@ jobs:
           npm install "@capacitor/filesystem@^${CAP_MAJOR}.0.0" "@capacitor/share@^${CAP_MAJOR}.0.0"
           npm run prepare-web
 
-      - name: Buat Proyek Android & Konfigurasi Signing Permanen Gradle
+      - name: Buat Proyek Android, Ganti Ikon APK & Konfigurasi Signing
         run: |
           if [ -z "${KEYSTORE_PASS}" ]; then
             echo "ERROR: Secret KEYSTORE_PASS belum diisi di Settings -> Secrets and variables -> Actions!"
@@ -44,6 +44,22 @@ jobs:
           fi
 
           npx cap add android
+
+          # Ganti semua ikon Android menggunakan icon.png jika tersedia
+          if [ -f "icon.png" ]; then
+            echo "Mengganti ikon APK dengan icon.png..."
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
+            for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+              DENSITY="${pair%%:*}"
+              SIZE="${pair##*:}"
+              DIR="android/app/src/main/res/mipmap-${DENSITY}"
+              mkdir -p "${DIR}"
+              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher.png"
+              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher_round.png"
+              convert icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "${DIR}/ic_launcher_foreground.png"
+            done
+          fi
+
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           sed -i "s/<\/application>/    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"\/>\n    <\/application>/" android/app/src/main/AndroidManifest.xml
           sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
